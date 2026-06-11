@@ -1,0 +1,166 @@
+import streamlit as st
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import os
+
+st.set_page_config(page_title="AI経営参謀", layout="wide")
+
+# 日本語フォント崩れ対策
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['font.sans-serif'] = ['Hiragino Maru Gothic Pro', 'Yu Gothic', 'Meiryo', 'DejaVu Sans']
+
+st.title("📊 AI経営参謀（本番対応版プロトタイプ）")
+st.caption("過去20年の業種別データに基づく財務診断＆5カ年未来予測")
+
+# ------------------------------------------------------------------
+# 1. サイドバー：業種選択と自社データの入力
+# ------------------------------------------------------------------
+st.sidebar.header("📋 1. 自社の情報を入力")
+
+# 選択肢と、対応する本物のCSVファイル名
+industry_dict = {
+    "小売業 (Ib)": "H16-R05_経営指標_Ib小売業.xlsx - 総合評価.csv",
+    "製造業 (E)": "H16-R05_経営指標_E製造業.xlsx - 総合評価.csv",
+    "建設業 (D)": "H16-R05_経営指標_D建設業.xlsx - 総合評価.csv",
+    "情報通信業 (G)": "H16-R05_経営指標_G情報通信業.xlsx - 総合評価.csv",
+    "運送業郵便業 (H)": "H16-R05_経営指標_H運送業郵便業.xlsx - 総合評価.csv",
+    "卸売業 (Ia)": "H16-R05_経営指標_Ia卸売業.xlsx - 総合評価.csv",
+    "不動産業物品賃貸業 (K)": "H16-R05_経営指標_K不動産業物品賃貸業.xlsx - 総合評価.csv",
+    "学術研究専門サービス業 (L)": "H16-R05_経営指標_L学術研究専門サービス業.xlsx - 総合評価.csv"
+}
+
+selected_label = st.sidebar.selectbox("業種を選択してください", list(industry_dict.keys()))
+csv_filename = industry_dict[selected_label]
+
+st.sidebar.subheader("直近の決算数値を入力 (単位: 千円)")
+user_sales = st.sidebar.number_input("売上高", value=200000, step=1000)
+user_gross_profit = st.sidebar.number_input("売上総利益（粗利）", value=60000, step=1000)
+user_operating_profit = st.sidebar.number_input("営業利益", value=6000, step=500)
+user_inventory = st.sidebar.number_input("棚卸資産（在庫）", value=30000, step=500)
+user_cash = st.sidebar.number_input("現預金残高", value=250000, step=1000)
+
+# 自社の比率
+user_gross_margin = (user_gross_profit / user_sales) * 100 if user_sales > 0 else 0
+user_op_margin = (user_operating_profit / user_sales) * 100 if user_sales > 0 else 0
+user_inventory_days = (user_inventory / user_sales) * 365 if user_sales > 0 else 0
+
+# ------------------------------------------------------------------
+# 2. 業界平均データの自動計算（CSVがあれば本物、無ければ安全な初期値）
+# ------------------------------------------------------------------
+# デフォルト値（CSVがない場合のバックアップ）
+target_gross_margin = 30.0
+target_op_margin = 3.0
+target_inventory_days = 35.0
+is_real_data = False
+
+if os.path.exists(csv_filename):
+    try:
+        # CSVを読み込んでR05年（最後の列）のデータを抽出するロジック
+        df = pd.read_csv(csv_filename, encoding='utf-8')
+        # 行名や列名にスペースがある場合を考慮してクレンジング
+        df.iloc[:, 0] = df.iloc[:, 0].astype(str).str.strip()
+        
+        # 売上高、売上総利益、営業利益の行を取得
+        sales_row = df[df.iloc[:, 0].str.contains("売上高", na=False)]
+        gross_row = df[df.iloc[:, 0].str.contains("売上総利益|総利益", na=False)]
+        op_row = df[df.iloc[:, 0].str.contains("営業利益", na=False)]
+        
+        # R05年（通常は一番右の列）の数値をパース
+        if not sales_row.empty and not gross_row.empty:
+            def clean_val(val):
+                return float(str(val).replace(',', '').strip())
+            
+            r05_sales = clean_val(sales_row.iloc[0, -1])
+            r05_gross = clean_val(gross_row.iloc[0, -1])
+            r05_op = clean_val(op_row.iloc[0, -1]) if not op_row.empty else r05_sales * 0.03
+            
+            target_gross_margin = (r05_gross / r05_sales) * 100
+            target_op_margin = (r05_op / r05_sales) * 100
+            is_real_data = True
+    except Exception as e:
+        pass # エラー時はデフォルト値で安全に動かす
+
+if is_real_data:
+    st.success(f"📈 同封された本物の【{selected_label}】財務マスターデータ（令和5年度平均）とリアルタイム比較中！")
+else:
+    st.info(f"💡 【{selected_label}】デモモード起動中（CSVファイルをGitHubに一緒に入れると本物データに切り替わります）")
+
+# ------------------------------------------------------------------
+# 3. メイン画面のタブ表示
+# ------------------------------------------------------------------
+tab1, tab2, tab3 = st.tabs(["📊 同業他社比較", "📉 将来予測（5カ年）", "💡 戦略処方箋"])
+
+with tab1:
+    st.subheader("📊 業界平均との財務指標比較")
+    
+    col1, col2, col3 = st.columns(3)
+    with col1:
+        st.metric("自社の粗利率", f"{user_gross_margin:.1f} %", f"業界平均: {target_gross_margin:.1f} %", delta_color="normal")
+    with col2:
+        st.metric("自社の営業利益率", f"{user_op_margin:.1f} %", f"業界平均: {target_op_margin:.1f} %", delta_color="normal")
+    with col3:
+        st.metric("自社の在庫回転日数", f"{user_inventory_days:.1f} 日", f"業界平均: {target_inventory_days:.1f} 日", delta_color="inverse")
+        
+    st.subheader("🔍 ポジショニング分析")
+    if user_gross_margin < target_gross_margin:
+        st.warning("⚠️ 粗利率が業界平均を下回っています。仕入価格の交渉、または販売価格への転嫁（高付加価値化）が必要です。")
+    else:
+        st.success("✨ 優れた付加価値（商品力・サービス力）を維持できています。")
+
+with tab2:
+    st.subheader("📉 「現状維持」での5カ年キャッシュフロー予測")
+    st.write("現在の利益率のまま、マクロ経済のコスト高（年1.5%ずつ原価・販管費が上昇）に直面した場合のシミュレーションです。")
+    
+    years = ["現在", "1年後", "2年後", "3年後", "4年後", "5年後"]
+    cash_trend = [user_cash]
+    profit_trend = [user_operating_profit]
+    
+    current_cash = user_cash
+    for i in range(1, 6):
+        # 毎年コストが増加するシミュレーション
+        sim_sales = user_sales * (0.98 ** i) # 売上は年2%ずつ減少と仮定
+        sim_cost = (user_sales - user_gross_profit) * (1.015 ** i)
+        sim_gross = sim_sales - sim_cost
+        sim_op = sim_gross - (user_gross_profit - user_operating_profit)
+        
+        profit_trend.append(sim_op)
+        # キャッシュフロー計算
+        current_cash += sim_op - (user_inventory * 0.02 * i)
+        cash_trend.append(max(0, current_cash))
+        
+    fig, ax1 = plt.subplots(figsize=(10, 3.5))
+    ax1.bar(years, profit_trend, color="orange", alpha=0.5, label="営業利益予測")
+    ax1.set_ylabel("営業利益 (千円)", color="orange")
+    ax1.axhline(0, color="gray", linestyle="--", linewidth=0.5)
+    
+    ax2 = ax1.twinx()
+    ax2.plot(years, cash_trend, color="blue", marker="o", linewidth=2, label="現預金残高予測")
+    ax2.set_ylabel("現預金残高 (千円)", color="blue")
+    
+    fig.legend(loc="upper right", bbox_to_anchor=(0.85, 0.95))
+    st.pyplot(fig)
+    
+    if cash_trend[-1] == 0:
+        st.error("🚨 【警告】現状維持のまま対策を打たない場合、5年以内に現預金が枯渇（資金ショート）するリスクがあります！")
+    else:
+        st.info("現預金は維持できる予測ですが、利益率がジリ貧になる傾向があるため、早期の対策を推奨します。")
+
+with tab3:
+    st.subheader("💡 今後に向けての経営改善アクション")
+    st.write("金融庁『業種別支援の着眼点』のエッセンスを取り入れた、今すぐできる対策です。")
+    
+    if "小売" in selected_label:
+        st.markdown("""
+        * **短期対策（在庫の圧縮）**: 売れ筋・死に筋（SKU）を明確にし、滞留在庫をセール等で早期に現金化してください。
+        * **中長期戦略（粗利の改善）**: 仕入先との共同仕入や、利益率の高いオリジナル商品の比率を向上させ、平均粗利率（31.3%）を目指します。
+        """)
+    elif "製造" in selected_label:
+        st.markdown("""
+        * **短期対策（歩留まり改善）**: 各工程のロスを徹底的に数値化し、製造原価を1%削る改善を行ってください。
+        * **中長期戦略（価格転嫁）**: 金融庁の指針を背景に、エネルギー費・労務費の上昇分をエビデンスを持って発注元に提示し、取引価格の改定を交渉します。
+        """)
+    else:
+        st.markdown("""
+        * **共通対策（ローカルベンチマークの活用）**: 財務6指標を整理し、メインバンクに改善計画として提示することで、伴走支援や有利な融資を引き出しやすくなります。
+        """)
